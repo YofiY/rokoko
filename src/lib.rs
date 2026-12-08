@@ -4,3 +4,4 @@ pub mod common;
 pub mod hexl;
 pub mod protocol;
 pub mod tracing;
+pub mod co26;
