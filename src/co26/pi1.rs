@@ -243,6 +243,12 @@ pub struct Shipped {
     pub message_binary: RingElement,
 }
 
+impl Shipped {
+    pub fn elements(&self) -> impl Iterator<Item = &RingElement> {
+        self.norms.iter().chain([&self.message_binary])
+    }
+}
+
 fn energy(r: Region) -> ClaimExpr {
     witness_in(r) * witness_in(r).conjugate()
 }
@@ -367,9 +373,21 @@ pub fn prove_witness(
     public: &Public,
     witness_matrix: &VerticallyAlignedMatrix<RingElement>,
 ) -> (Proof, ChainInputs) {
+    prove_witness_in(public, witness_matrix, &mut transcript())
+}
+
+/// As `prove_witness`, on a transcript that already holds the commitment.
+pub fn prove_witness_in(
+    public: &Public,
+    witness_matrix: &VerticallyAlignedMatrix<RingElement>,
+    transcript: &mut Transcript,
+) -> (Proof, ChainInputs) {
     let shipped = ship(witness_matrix);
+    for e in shipped.elements() {
+        transcript.update_with_ring_element(e);
+    }
     let claims = claims(public, &shipped);
-    let (sumcheck, openings) = prove_claims(witness_matrix, &claims, &mut transcript());
+    let (sumcheck, openings) = prove_claims(witness_matrix, &claims, transcript);
     (Proof { shipped, sumcheck }, openings)
 }
 
@@ -380,12 +398,23 @@ pub fn prove(public: &Public, secret: &Secret) -> Option<(Proof, ChainInputs)> {
 
 /// Panics if the sumcheck does not verify; `Err` if a shipped value is out of range.
 pub fn verify(public: &Public, proof: &Proof) -> Result<ChainInputs, String> {
+    verify_in(public, proof, &mut transcript())
+}
+
+pub fn verify_in(
+    public: &Public,
+    proof: &Proof,
+    transcript: &mut Transcript,
+) -> Result<ChainInputs, String> {
     check_shipped(&proof.shipped)?;
+    for e in proof.shipped.elements() {
+        transcript.update_with_ring_element(e);
+    }
     let claims = claims(public, &proof.shipped);
     Ok(verify_claims(
         WitnessShape::new(HEIGHT, WIDTH),
         &claims,
         &proof.sumcheck,
-        &mut transcript(),
+        transcript,
     ))
 }
