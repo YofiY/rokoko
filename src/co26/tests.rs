@@ -222,3 +222,81 @@ fn pi1_rejects_proof_for_another_statement() {
     other.c[1][0] += 1;
     let _ = pi1::verify(&other, &proof);
 }
+
+// ---------------------------------------------------------------- with the commitment chain
+
+#[test]
+fn pi2_with_chain_verifies() {
+    if !ready() {
+        return;
+    }
+    let keys = super::chain::setup();
+    let (public, secret) = pi2::sample(11);
+    let ext = pi2::extend(&public, &secret).unwrap();
+    let witness = pi2::build_witness(&secret, &ext);
+    let proof = super::chain::prove(&keys, &witness, |t| pi2::prove_witness_in(&public, &witness, t));
+    super::chain::verify(&keys, &proof, |f, t| pi2::verify_in(&public, f, t)).unwrap();
+    let kb = |bits: usize| bits as f64 / 8192.0;
+    println!(
+        "pi_2 with chain: commitment {:.2} KB + front end {:.2} KB + chain {:.2} KB",
+        kb(proof.commitment_bits()),
+        kb(proof.front.size_in_bits()),
+        kb(proof.chain_bits())
+    );
+}
+
+#[test]
+fn pi1_with_chain_verifies() {
+    if !ready() {
+        return;
+    }
+    let keys = super::chain::setup();
+    let (public, secret) = pi1::sample(11);
+    let ext = pi1::extend(&public, &secret).unwrap();
+    let witness = pi1::build_witness(&secret, &ext);
+    let proof = super::chain::prove(&keys, &witness, |t| pi1::prove_witness_in(&public, &witness, t));
+    super::chain::verify(&keys, &proof, |f, t| pi1::verify_in(&public, f, t)).unwrap();
+    let kb = |bits: usize| bits as f64 / 8192.0;
+    println!(
+        "pi_1 with chain: commitment {:.2} KB + front end {:.2} KB + chain {:.2} KB",
+        kb(proof.commitment_bits()),
+        kb(proof.front.size_in_bits()),
+        kb(proof.chain_bits())
+    );
+}
+
+#[test]
+#[should_panic]
+fn pi2_with_chain_rejects_another_statement() {
+    if !ready() {
+        panic!("skipped");
+    }
+    let keys = super::chain::setup();
+    let (public, secret) = pi2::sample(12);
+    let ext = pi2::extend(&public, &secret).unwrap();
+    let witness = pi2::build_witness(&secret, &ext);
+    let proof = super::chain::prove(&keys, &witness, |t| pi2::prove_witness_in(&public, &witness, t));
+    let mut other = public.clone();
+    other.u_prime[0][0] += 1;
+    let _ = super::chain::verify(&keys, &proof, |f, t| pi2::verify_in(&other, f, t));
+}
+
+/// The front end alone accepts any witness consistent with itself; only the
+/// chain ties it to the commitment. Commit to one witness, prove with another.
+#[test]
+#[should_panic]
+fn pi2_chain_rejects_front_end_on_uncommitted_witness() {
+    if !ready() {
+        panic!("skipped");
+    }
+    let keys = super::chain::setup();
+    let (public, secret) = pi2::sample(13);
+    let ext = pi2::extend(&public, &secret).unwrap();
+    let witness = pi2::build_witness(&secret, &ext);
+    let (_, other_secret) = pi2::sample(14);
+    let mut committed_secret = secret.clone();
+    committed_secret.v3 = other_secret.v3.clone();
+    let committed = pi2::build_witness(&committed_secret, &ext);
+    let proof = super::chain::prove(&keys, &committed, |t| pi2::prove_witness_in(&public, &witness, t));
+    let _ = super::chain::verify(&keys, &proof, |f, t| pi2::verify_in(&public, f, t));
+}

@@ -580,11 +580,6 @@ pub fn verifier_round_simple(
             &mut hash_wrapper,
         );
 
-    debug_assert_eq!(
-        challenges[0].c_0_layers.len(),
-        0,
-        "In simple verifier, projection challenges c_0_layers length must be zero. At least, this is unimplemented otherwise."
-    );
 
     hash_wrapper.update_with_ring_element_slice(&round_proof.batched_projection_image.data);
 
@@ -690,10 +685,25 @@ pub fn verifier_round_simple(
         used_cols: 1,
     };
 
+    // The projection applies to the witness block by block (one block is `j_batched.len()`
+    // ring elements); blocks are batched with the structured challenge c_0. When the ring
+    // degree equals the projection height the last witness spans more than one block.
     for i in 0..round_proof.batched_projection_image.height {
         let j_batched = &challenges[i].j_batched;
-        for j in 0..j_batched.len() {
-            temp *= (&round_proof.folded_witness[(j, 0)], &j_batched[j]);
+        let c_0_values = precompute_structured_values_fast(&challenges[i].c_0_layers);
+        let nof_blocks = round_proof.folded_witness.height / j_batched.len();
+        assert_eq!(nof_blocks, c_0_values.len());
+        for block in 0..nof_blocks {
+            let mut block_sum = RingElement::zero(Representation::IncompleteNTT);
+            for j in 0..j_batched.len() {
+                temp *= (
+                    &round_proof.folded_witness[(block * j_batched.len() + j, 0)],
+                    &j_batched[j],
+                );
+                block_sum += &temp;
+            }
+            let weight = RingElement::constant(c_0_values[block], Representation::IncompleteNTT);
+            temp *= (&block_sum, &weight);
             batched_projection_of_folded_witness[(i, 0)] += &temp;
         }
     }
@@ -723,35 +733,42 @@ pub fn verifier_round_simple(
         folded_batched_projection_image
     );
 
-    // check constant terms
+    // check constant terms (same block-wise weighting as in the intermediate verifier)
+    let rows_per_block = config.projection_height / DEGREE;
     for i in 0..NOF_BATCHES {
-        let c_1_layers = &challenges[i].c_1_layers;
-        let c_1_values = precompute_structured_values_fast(&c_1_layers);
-
-        debug_assert_eq!(
-            c_1_values.len(),
-            round_proof.projection_image_ct.height * DEGREE,
-            "c_1_values length mismatch."
+        let c_0_values = precompute_structured_values_fast(&challenges[i].c_0_layers);
+        let c_1_values = precompute_structured_values_fast(&challenges[i].c_1_layers);
+        assert_eq!(c_1_values.len(), config.projection_height);
+        assert_eq!(
+            round_proof.projection_image_ct.height,
+            c_0_values.len() * rows_per_block
         );
 
         for k in 0..config.witness_width {
-            let mut expected_ct = 0;
-            for j in 0..c_1_values.len() / DEGREE {
+            let mut expected_ct = 0u64;
+            for row in 0..round_proof.projection_image_ct.height {
+                let c_0_coeff = c_0_values[row / rows_per_block];
+                let c_1_offset = (row % rows_per_block) * DEGREE;
                 unsafe {
                     eltwise_mult_mod(
                         temp.v.as_mut_ptr(),
-                        c_1_values.as_ptr().add(DEGREE * j),
-                        round_proof.projection_image_ct[(j, k)].v.as_ptr(),
+                        c_1_values.as_ptr().add(c_1_offset),
+                        round_proof.projection_image_ct[(row, k)].v.as_ptr(),
                         DEGREE as u64,
                         MOD_Q,
                     );
                 }
+                let mut row_sum = 0u64;
                 for l in 0..DEGREE {
-                    // TODO: vectorize
-                    expected_ct += temp.v[l];
+                    unsafe {
+                        row_sum = add_mod(row_sum, temp.v[l], MOD_Q);
+                    }
+                }
+                unsafe {
+                    let weighted = multiply_mod(row_sum, c_0_coeff, MOD_Q);
+                    expected_ct = add_mod(expected_ct, weighted, MOD_Q);
                 }
             }
-            expected_ct %= MOD_Q;
 
             let ct =
                 round_proof.batched_projection_image[(i, k)].constant_term_from_incomplete_ntt();

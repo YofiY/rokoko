@@ -32,7 +32,8 @@ pub const BRE: f64 = 34.42;
 pub const BJC: f64 = 1_642_512.014;
 pub const BJCT: f64 = 23_339.686;
 
-/// Witness shape used by both statements: 32 ring elements.
-pub const HEIGHT: usize = 8;
+/// Witness shape used by both statements. The statements fill 32 ring elements;
+/// the rest is zero padding, because the chain needs a height of at least 32.
+pub const HEIGHT: usize = 32;
 pub const WIDTH: usize = 4;
 pub const LEN: usize = HEIGHT * WIDTH;

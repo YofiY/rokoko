@@ -8,6 +8,7 @@
 //!
 //! Needs the degree-256 ring: `ROKOKO_RING=rings/n256.toml`.
 
+pub mod chain;
 pub mod params;
 pub mod pi1;
 pub mod pi2;
