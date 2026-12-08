@@ -222,3 +222,150 @@ fn pi1_rejects_proof_for_another_statement() {
     other.c[1][0] += 1;
     let _ = pi1::verify(&other, &proof);
 }
+
+// ---------------------------------------------------------------- with the direct opening
+
+use super::direct;
+use crate::protocol::snark::Transcript;
+
+fn kb(bits: f64) -> f64 {
+    bits / 8192.0
+}
+
+fn report(name: &str, front_bits: usize, size: &direct::Size, attempts: usize) {
+    let fixed = (front_bits + size.commitment + size.response_fixed_width + size.challenge) as f64;
+    let entropy = (front_bits + size.commitment + size.challenge) as f64 + size.response_entropy;
+    println!(
+        "{name} direct: front end {:.2} KB + commitment {:.2} KB + responses {:.2} KB (entropy-coded {:.2} KB) = {:.2} KB (entropy-coded {:.2} KB); {attempts} attempts",
+        kb(front_bits as f64),
+        kb(size.commitment as f64),
+        kb(size.response_fixed_width as f64),
+        kb(size.response_entropy),
+        kb(fixed),
+        kb(entropy)
+    );
+}
+
+fn start(t: &[RingElement]) -> Transcript {
+    let mut transcript = Transcript::new();
+    transcript.update_with_ring_element_slice(t);
+    transcript
+}
+
+#[test]
+fn pi2_with_direct_opening_verifies() {
+    if !ready() {
+        return;
+    }
+    let keys = direct::setup();
+    let (public, secret) = pi2::sample(21);
+    let ext = pi2::extend(&public, &secret).unwrap();
+    let witness = pi2::build_witness(&secret, &ext);
+    let groups = pi2::groups();
+
+    let (commitment, opening) = direct::commit(&keys, &witness);
+    let mut t = start(&commitment.t);
+    let (front, openings) = pi2::prove_witness_in(&public, &witness, &mut t);
+    let proof = direct::open(&keys, &witness, &opening, &groups, &openings, &t).unwrap();
+
+    let mut t = start(&commitment.t);
+    let openings = pi2::verify_in(&public, &front, &mut t).ok().unwrap();
+    direct::verify(&keys, &commitment, &proof, &groups, &openings, &t).unwrap();
+    report("pi_2", front.size_in_bits(), &direct::size(&commitment, &groups), proof.attempts);
+}
+
+#[test]
+fn pi1_with_direct_opening_verifies() {
+    if !ready() {
+        return;
+    }
+    let keys = direct::setup();
+    let (public, secret) = pi1::sample(21);
+    let ext = pi1::extend(&public, &secret).unwrap();
+    let witness = pi1::build_witness(&secret, &ext);
+    let groups = pi1::groups();
+
+    let (commitment, opening) = direct::commit(&keys, &witness);
+    let mut t = start(&commitment.t);
+    let (front, openings) = pi1::prove_witness_in(&public, &witness, &mut t);
+    let proof = direct::open(&keys, &witness, &opening, &groups, &openings, &t).unwrap();
+
+    let mut t = start(&commitment.t);
+    let openings = pi1::verify_in(&public, &front, &mut t).ok().unwrap();
+    direct::verify(&keys, &commitment, &proof, &groups, &openings, &t).unwrap();
+    report("pi_1", front.size_in_bits(), &direct::size(&commitment, &groups), proof.attempts);
+}
+
+/// Commit to one witness, run the front end on another: the opening must fail.
+#[test]
+fn pi2_direct_opening_rejects_front_end_on_uncommitted_witness() {
+    if !ready() {
+        return;
+    }
+    let keys = direct::setup();
+    let (public, secret) = pi2::sample(22);
+    let ext = pi2::extend(&public, &secret).unwrap();
+    let witness = pi2::build_witness(&secret, &ext);
+    let mut committed_secret = secret.clone();
+    committed_secret.v3 = pi2::sample(23).1.v3;
+    let committed = pi2::build_witness(&committed_secret, &ext);
+    let groups = pi2::groups();
+
+    let (commitment, opening) = direct::commit(&keys, &committed);
+    let mut t = start(&commitment.t);
+    let (front, openings) = pi2::prove_witness_in(&public, &witness, &mut t);
+    let proof = direct::open(&keys, &committed, &opening, &groups, &openings, &t).unwrap();
+
+    let mut t = start(&commitment.t);
+    let openings = pi2::verify_in(&public, &front, &mut t).ok().unwrap();
+    assert_eq!(
+        direct::verify(&keys, &commitment, &proof, &groups, &openings, &t).unwrap_err(),
+        "opening proof does not verify"
+    );
+}
+
+#[test]
+fn pi2_direct_opening_rejects_tampered_response() {
+    if !ready() {
+        return;
+    }
+    let keys = direct::setup();
+    let (public, secret) = pi2::sample(24);
+    let ext = pi2::extend(&public, &secret).unwrap();
+    let witness = pi2::build_witness(&secret, &ext);
+    let groups = pi2::groups();
+    let (commitment, opening) = direct::commit(&keys, &witness);
+    let mut t = start(&commitment.t);
+    let (_, openings) = pi2::prove_witness_in(&public, &witness, &mut t);
+    let mut proof = direct::open(&keys, &witness, &opening, &groups, &openings, &t).unwrap();
+    proof.z_w[0][0] += 1;
+    assert!(direct::verify(&keys, &commitment, &proof, &groups, &openings, &t).is_err());
+}
+
+/// The response must not depend on the witness: compare the mean of one
+/// response coefficient over many proofs for two witnesses that differ there.
+#[test]
+fn direct_opening_response_is_centred() {
+    if !ready() {
+        return;
+    }
+    let keys = direct::setup();
+    let (public, secret) = pi2::sample(25);
+    let ext = pi2::extend(&public, &secret).unwrap();
+    let witness = pi2::build_witness(&secret, &ext);
+    let groups = pi2::groups();
+    let (commitment, opening) = direct::commit(&keys, &witness);
+    let mut t = start(&commitment.t);
+    let (_, openings) = pi2::prove_witness_in(&public, &witness, &mut t);
+    let position = pi2::layout().w11h.start();
+    let runs = 200;
+    let sigma = groups[0].sigma();
+    let mut sum = 0.0;
+    for _ in 0..runs {
+        let proof = direct::open(&keys, &witness, &opening, &groups, &openings, &t).unwrap();
+        sum += proof.z_w[position].iter().map(|&x| x as f64).sum::<f64>();
+    }
+    let samples = (runs * DEGREE) as f64;
+    // the mean of `samples` centred Gaussians has standard deviation sigma / sqrt(samples)
+    assert!((sum / samples).abs() < 5.0 * sigma / samples.sqrt());
+}

@@ -421,3 +421,17 @@ pub fn verify_in(
         transcript,
     ))
 }
+
+/// Masking groups for the direct opening, with public norm bounds.
+pub fn groups() -> Vec<super::direct::Group> {
+    use super::direct::Group;
+    let l = layout();
+    let small = (BP11 * BP11 + BP12 * BP12 + B2 * B2 + B3 * B3 + W as f64).sqrt();
+    // |g| <= |v20| + b_H |v21| <= (1 + b_H) B_2; s_i, d_i = t +- g_i
+    let helpers = (2.0f64).sqrt() * ((1.0 + B_H as f64) * B2 + ((D as i128 * W) as f64).sqrt());
+    vec![
+        Group { name: "w11H, w12H, v2, v3, t", regions: vec![l.v2, l.w11h, l.w12h, l.t, l.v3], bound: small },
+        Group { name: "s, d", regions: vec![l.s, l.d], bound: helpers },
+        Group { name: "j", regions: vec![l.j], bound: BJ },
+    ]
+}
